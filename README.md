@@ -1,9 +1,9 @@
-V6 Ultimate: 5D Enterprise RAG + AI Engine
+## V6 Ultimate: 5D Enterprise RAG + AI Engine
 
 Live construction cost intelligence using BIM + RAG + AI automation
 
 <!-- Author: Engr. Gul-e-noor khalid SEO Keywords: BIM automation, 5D BIM, RAG construction, AI cost estimation, n8n workflows, Pinecone RAG, Claude AI, DIN 276, quantity surveying automation -->
-#Overview
+## Overview
 
 Production-ready 5D BIM automation pipeline that:
 
@@ -28,7 +28,7 @@ AI Cost Report
 QA → Jira + Slack
         ↓
 Procore · BigQuery · Sheets · Tableau
-#Features
+## Features
 Omnichannel BIM ingestion
 AI-based element classification
 Semantic pricing via Pinecone RAG
@@ -36,11 +36,11 @@ Germany-ready (DIN 276 / STLB-Bau)
 Confidence-based QA automation
 Enterprise integrations (Procore, BI tools)
 
-#TechStack
+## TechStack
 
 n8n · Claude · Pinecone · Revit · IFC · Procore · BigQuery · Sheets · Jira · Slack · Tableau
 
-#QuickStart
+## QuickStart
 Import workflow JSON into n8n
 Add all API credentials
 Configure Pinecone index + threshold
@@ -53,6 +53,6 @@ const config = {
   currency: "GBP",
   confidenceThreshold: 0.74
 };
-#Tags
+## Tags
 
-#n8n #BIM #5DBIM #RAG #AI #ConstructionTech #CostEstimation #QuantitySurveying #Pinecone #ClaudeAI #Automation #DIN276 #AEC #ConTech #EnterpriseAI
+n8n #BIM #5DBIM #RAG #AI #ConstructionTech #CostEstimation #QuantitySurveying #Pinecone #ClaudeAI #Automation #DIN276 #AEC #ConTech #EnterpriseAI
