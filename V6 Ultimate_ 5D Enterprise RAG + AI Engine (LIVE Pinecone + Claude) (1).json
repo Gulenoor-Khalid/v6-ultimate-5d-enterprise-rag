@@ -1,0 +1,1507 @@
+{
+  "name": "V6 Ultimate: 5D Enterprise RAG + AI Engine (LIVE Pinecone + Claude)",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// Snowdon Towers structural mock data\n// Replace this with CSV parsing when you have a Revit schedule export\nconst elements = [\n  { id: '2001', category: 'Structural Columns', type_name: 'Concrete Column 450x450mm', volume: 12.8, area: 0, length: 32, count: 8 },\n  { id: '2002', category: 'Structural Framing', type_name: 'W310x97 Steel Beam', volume: 4.2, area: 0, length: 54, count: 12 },\n  { id: '2003', category: 'Floors', type_name: 'Concrete Slab 200mm', volume: 57.0, area: 285.0, length: 0, count: 3 },\n  { id: '2004', category: 'Structural Foundations', type_name: 'Concrete Pad Foundation 1200x1200x600', volume: 18.5, area: 0, length: 0, count: 12 },\n  { id: '2005', category: 'Rebar', type_name: 'Rebar T16 Bar', volume: 0, area: 0, length: 96, count: 450 },\n  { id: '2006', category: 'Walls', type_name: 'Concrete Shear Wall 300mm', volume: 37.2, area: 124.0, length: 0, count: 4 },\n  { id: '2007', category: 'Levels', type_name: 'Level 0 - Ground', volume: 0, area: 0, length: 0, count: 1 },\n  { id: '2008', category: 'Annotations', type_name: 'Section Mark', volume: 0, area: 0, length: 0, count: 5 }\n];\nreturn elements.map(el => ({json: el}));"
+      },
+      "id": "b7f3b42b-1d1d-4c04-b3c6-6f9edb4fdfee",
+      "name": "1. Parse BIM Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const elements = $input.all().map(i => i.json);\nconst body = {\n  model: 'claude-sonnet-4-5',\n  max_tokens: 2048,\n  messages: [{\n    role: 'user',\n    content: 'You are a senior BIM/construction classification expert. Analyze these building elements and classify each one intelligently.\\n\\nElements:\\n' + JSON.stringify(elements, null, 2) + '\\n\\nFor EACH element, return a JSON object with:\\n- id: the element id\\n- category: original category\\n- type_name: original type name\\n- is_physical: true if this is a real constructible element (NOT levels, grids, annotations, reference planes, section marks, text notes, dimensions, etc.)\\n- primary_qty_type: \"volume\" | \"area\" | \"length\" | \"count\" — choose the MOST APPROPRIATE quantity for pricing this element\\n- primary_qty_value: the numeric value of that quantity\\n- primary_qty_unit: the unit (m3, m2, m, each)\\n- search_description: a plain-English description optimized for searching a construction pricing database. Be specific about materials, dimensions, and grades. Example: \"reinforced concrete structural column 450mm square\" instead of just \"column\"\\n- reasoning: brief explanation of your classification and why you chose that quantity type\\n\\nRespond with ONLY a valid JSON array, no markdown, no backticks, no other text.'\n  }]\n};\nreturn [{json: { claude_body: JSON.stringify(body) }}];"
+      },
+      "id": "f2aac928-6158-4f30-9bc0-33f731e7dc90",
+      "name": "2. Build Classify Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        288,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "requestMethod": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "json"
+        },
+        "bodyParametersJson": "={{ $json.claude_body }}",
+        "headerParametersJson": "=\n{\n  \"anthropic-version\": \"2023-06-01\",\n  \"content-type\": \"application/json\"\n}"
+      },
+      "id": "e38d521e-d671-4af2-990f-f26da2e25e9f",
+      "name": "3. Claude: Classify Elements",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        560,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst rawText = response.content[0].text;\nlet classified;\ntry {\n  classified = JSON.parse(rawText);\n} catch(e) {\n  const match = rawText.match(/\\[[\\s\\S]*\\]/);\n  classified = match ? JSON.parse(match[0]) : [];\n}\n// Filter to only physical construction elements\nconst physical = classified.filter(el => el.is_physical === true);\nreturn physical.map(el => ({json: el}));"
+      },
+      "id": "9506b7b4-ea52-4306-9aaf-738a29dddab5",
+      "name": "4. Parse & Filter Physical",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        848,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map(i => i.json);\nconst inputs = items.map(el => ({text: el.search_description}));\nreturn [{json: {\n  elements: items,\n  embed_body: JSON.stringify({\n    model: 'multilingual-e5-large',\n    inputs: inputs,\n    parameters: { input_type: 'query' }\n  })\n}}];"
+      },
+      "id": "a769eb3b-f777-4141-a6a9-4f60c0bd0649",
+      "name": "5. Prepare Batch Embed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "requestMethod": "POST",
+        "url": "https://api.pinecone.io/embed",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "json"
+        },
+        "bodyParametersJson": "={{ $json.embed_body }}",
+        "headerParametersJson": "=\n{\n  \"Content-Type\": \"application/json\",\n  \"X-Pinecone-Api-Version\": \"2024-10\"\n}"
+      },
+      "id": "1c458839-4ca6-4621-b9e1-4496e00c9b95",
+      "name": "6. Pinecone: Batch Embed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        1408,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const embedResponse = $input.first().json;\nconst vectors = embedResponse.data;\nconst elements = $('5. Prepare Batch Embed').first().json.elements;\n\nreturn elements.map((el, i) => ({\n  json: {\n    ...el,\n    search_body: JSON.stringify({\n      vector: vectors[i].values,\n      topK: 3,\n      includeMetadata: true\n    })\n  }\n}));"
+      },
+      "id": "27cfa6f5-4fbc-41fa-9e5d-a038f70ade0c",
+      "name": "7. Build Per-Element Queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "requestMethod": "POST",
+        "url": "https://v8pricing-9gnfvwi.svc.aped-4627-b74a.pinecone.io/query",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "json"
+        },
+        "bodyParametersJson": "={{ $json.search_body }}",
+        "headerParametersJson": "=\n{\n  \"Content-Type\": \"application/json\",\n  \"X-Pinecone-Api-Version\": \"2024-10\"\n}"
+      },
+      "id": "66515598-fab9-4381-acac-ac31161d80ab",
+      "name": "8. Pinecone: Price Each Element",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        1968,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const searchResults = $input.all().map(i => i.json);\nconst elements = $('7. Build Per-Element Queries').all().map(i => i.json);\n\nreturn elements.map((el, idx) => {\n  const matches = searchResults[idx].matches || [];\n  const topMatch = matches[0]?.metadata || {};\n  const allMatches = matches.map((m, i) =>\n    m.metadata.name + ': ' + m.metadata.currency + ' ' + m.metadata.price + '/' + m.metadata.unit + ' (score: ' + m.score.toFixed(3) + ')'\n  ).join('; ');\n\n  return {json: {\n    id: el.id,\n    category: el.category,\n    type_name: el.type_name,\n    primary_qty_type: el.primary_qty_type,\n    primary_qty_value: el.primary_qty_value,\n    primary_qty_unit: el.primary_qty_unit,\n    search_description: el.search_description,\n    reasoning: el.reasoning,\n    top_match_name: topMatch.name || 'No match found',\n    top_match_price: topMatch.price || 0,\n    top_match_unit: topMatch.unit || '',\n    top_match_currency: topMatch.currency || 'USD',\n    match_score: matches[0]?.score || 0,\n    all_matches: allMatches\n  }};\n});"
+      },
+      "id": "02de924f-cca0-4c9e-bba6-9e71dcfff52f",
+      "name": "9. Merge Pricing with Elements",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map(i => i.json);\nconst body = {\n  model: 'claude-sonnet-4-5',\n  max_tokens: 4096,\n  messages: [{\n    role: 'user',\n    content: 'You are a senior construction cost estimator with 20 years of experience. Generate a professional 5D BIM cost estimate.\\n\\nHere are the classified BIM elements with their matched pricing from our vector database:\\n\\n' + JSON.stringify(items, null, 2) + '\\n\\nGenerate a JSON response with this EXACT structure:\\n{\\n  \"project_summary\": {\\n    \"project_name\": \"Snowdon Towers - Structural Package\",\\n    \"total_elements_analyzed\": number,\\n    \"total_estimated_cost\": number,\\n    \"currency\": \"USD\",\\n    \"contingency_percent\": number (recommend 5-15% based on overall match confidence),\\n    \"total_with_contingency\": number,\\n    \"estimation_date\": \"2026-03-15\",\\n    \"confidence_level\": \"HIGH/MEDIUM/LOW\"\\n  },\\n  \"breakdown\": [\\n    {\\n      \"item\": \"element description\",\\n      \"category\": \"category\",\\n      \"quantity\": number,\\n      \"unit\": \"unit\",\\n      \"unit_price\": number,\\n      \"total_cost\": number (quantity * unit_price),\\n      \"confidence\": \"HIGH/MEDIUM/LOW\",\\n      \"pricing_source\": \"matched item name from database\",\\n      \"match_score\": number,\\n      \"notes\": \"reasoning for price selection, unit conversion notes, or concerns\"\\n    }\\n  ],\\n  \"risk_flags\": [\\n    \"describe any pricing risks, low-confidence matches, or missing data\"\\n  ],\\n  \"recommendations\": [\\n    \"professional recommendations for cost optimization or further investigation\"\\n  ]\\n}\\n\\nIMPORTANT RULES:\\n1. Use the matched vector database prices, do NOT invent prices\\n2. If match_score < 0.8, mark confidence as LOW\\n3. If match_score 0.8-0.9, mark confidence as MEDIUM\\n4. If match_score > 0.9, mark confidence as HIGH\\n5. Calculate total_cost = quantity * unit_price (verify units match)\\n6. Flag any unit mismatches (e.g., price per m2 but quantity in m3)\\n7. Respond with ONLY the JSON object, no markdown, no backticks'\n  }]\n};\nreturn [{json: { claude_body: JSON.stringify(body) }}];"
+      },
+      "id": "a7281004-0024-472b-b328-d2e1cde75d36",
+      "name": "10. Build Cost Report Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2528,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "requestMethod": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "json"
+        },
+        "bodyParametersJson": "={{ $json.claude_body }}",
+        "headerParametersJson": "=\n{\n  \"anthropic-version\": \"2023-06-01\",\n  \"content-type\": \"application/json\"\n}"
+      },
+      "id": "f3ad482f-7cdd-41df-874f-2db1751df3ff",
+      "name": "11. Claude: Cost Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        2800,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst rawText = response.content[0].text;\nlet report;\ntry {\n  report = JSON.parse(rawText);\n} catch(e) {\n  const match = rawText.match(/\\{[\\s\\S]*\\}/);\n  report = match ? JSON.parse(match[0]) : { error: 'Failed to parse Claude response', raw: rawText };\n}\nreturn [{json: report}];"
+      },
+      "id": "ec5a2d4e-f636-4493-8cc6-607a6fa6bc62",
+      "name": "12. Parse Final Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3088,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. OMNICHANNEL INGESTION\nIngest multi-source BIM data, Revit Schedules, and IFC Exports",
+        "height": 700,
+        "width": 400,
+        "color": 5
+      },
+      "id": "e37a0e71-99c1-4c7c-a898-7eedd5da9331",
+      "name": "1. OMNICHANNEL INGESTION",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -7968,
+        2176
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. AI BIM CLASSIFICATION ENGINE\nClaude AI classifies each element — physical vs reference, optimal quantity type, search descriptions",
+        "height": 700,
+        "width": 550,
+        "color": 6
+      },
+      "id": "817c1710-9286-42f3-bc4a-c71993190d3f",
+      "name": "2. AI BIM CLASSIFICATION ENGINE",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -7552,
+        2368
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Smart Quantity Router: assigns project_qty and unit based on priority\n// Volume > Area > Length > Count\nreturn $input.all().map(i => {\n  const el = i.json;\n  let qty = 0;\n  let unit = 'each';\n  if ((el.volume || 0) > 0) {\n    qty = el.volume; unit = 'm3';\n  } else if ((el.area || 0) > 0) {\n    qty = el.area; unit = 'm2';\n  } else if ((el.length || 0) > 0) {\n    qty = el.length; unit = 'm';\n  } else if ((el.count || 0) > 0) {\n    qty = el.count; unit = 'each';\n  }\n  return {json: { ...el, project_qty: qty, unit: unit, qty_routing: unit === 'm3' ? 'VOLUME' : unit === 'm2' ? 'AREA' : unit === 'm' ? 'LENGTH' : 'COUNT' }};\n});"
+      },
+      "id": "440797a2-cb28-4ede-b11a-c6f4474c2e8f",
+      "name": "Smart Quantity Router",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -6112,
+        4496
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. OMNICHANNEL INGESTION\nIngest multi-source BIM data, Revit Schedules, and IFC Exports",
+        "height": 700,
+        "width": 400,
+        "color": 5
+      },
+      "id": "7fecec14-e83c-409f-9fd5-48a2dce9a5cb",
+      "name": "1. OMNICHANNEL INGESTION2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -7312,
+        4144
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. AI BIM CLASSIFICATION ENGINE\nClaude AI classifies each element — physical vs reference, optimal quantity type, search descriptions",
+        "height": 700,
+        "width": 550,
+        "color": 6
+      },
+      "id": "6f7a6265-cc7d-47d2-8938-efcd240eec65",
+      "name": "2. AI BIM CLASSIFICATION ENGINE1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -6880,
+        4128
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. SMART VOLUMETRIC ROUTER\nDynamically map Volume/Area/Length geometries into quantifiable units",
+        "height": 700,
+        "width": 450
+      },
+      "id": "7357b8db-0bc0-40fb-93c8-51ad48c2a813",
+      "name": "3. SMART VOLUMETRIC ROUTER2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -6256,
+        4144
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 4. LOCALIZATION & VECTOR RAG\nConfigure Locale and Route to Regional Pricing Vector DB — Per-Element AI Search",
+        "height": 700,
+        "width": 500,
+        "color": 3
+      },
+      "id": "b718ef38-9b13-4613-a22c-9b5dd25b989e",
+      "name": "4. LOCALIZATION & VECTOR RAG2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -5760,
+        4144
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 5. AI COST ANALYSIS & REPORTING\nClaude generates professional cost report with confidence scores, risk flags, and recommendations",
+        "height": 700,
+        "width": 550,
+        "color": 4
+      },
+      "id": "9a41502a-a523-4b67-a80c-930dcfe6f6e9",
+      "name": "5. AI COST ANALYSIS & REPORTING1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -5200,
+        4144
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 6. CONFIDENCE QA ROUTING\nFlag weak AI semantic matches for manual Estimator QA via Jira/Slack",
+        "height": 700,
+        "width": 400,
+        "color": 2
+      },
+      "id": "36f748fc-d5f1-4cc2-8b6c-cdd4184fcdc8",
+      "name": "6. CONFIDENCE QA ROUTING2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -4576,
+        4144
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 7. ENTERPRISE SYSTEM OF RECORD\nCommunicate approved budgets to Finance, Master Schedules, & BigQuery",
+        "height": 700,
+        "width": 450,
+        "color": 5
+      },
+      "id": "55856833-07bf-4ba6-8c7c-d94c8868f7af",
+      "name": "7. ENTERPRISE SYSTEM OF RECORD2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -4128,
+        4144
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "revit-4d5d",
+        "options": {}
+      },
+      "id": "0d6a8e1a-6a42-45a3-a1ff-6353e66096db",
+      "name": "Revit Extension Webhook2",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -7248,
+        4304
+      ],
+      "webhookId": "3d5d897a-53be-4d1a-8090-de5122e1c928"
+    },
+    {
+      "parameters": {},
+      "id": "cba08023-6fdd-4643-bb15-3503ad79eb2b",
+      "name": "Nightly BIM Sync2",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1,
+      "position": [
+        -7248,
+        4448
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "b9517b62-9268-4fdb-8ac2-99f8743d63e7",
+      "name": "Subcontractor IFC Email2",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 1,
+      "position": [
+        -7248,
+        4608
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nreturn {json: { project_id: \"SNOWDON_TOWERS_001\", export_language: \"EN\",\n  elements: [\n    { id: \"2001\", category: \"Structural Columns\", type_name: \"Concrete Column 450x450mm\", volume: 12.8, area: 0, length: 32, count: 8 },\n    { id: \"2002\", category: \"Structural Framing\", type_name: \"W310x97 Steel Beam\", volume: 4.2, area: 0, length: 54, count: 12 },\n    { id: \"2003\", category: \"Floors\", type_name: \"Concrete Slab 200mm\", volume: 57.0, area: 285.0, length: 0, count: 3 },\n    { id: \"2004\", category: \"Structural Foundations\", type_name: \"Concrete Pad Foundation 1200x1200x600\", volume: 18.5, area: 0, length: 0, count: 12 },\n    { id: \"2005\", category: \"Rebar\", type_name: \"Rebar T16 Bar\", volume: 0, area: 0, length: 96, count: 450 },\n    { id: \"2006\", category: \"Walls\", type_name: \"Concrete Shear Wall 300mm\", volume: 37.2, area: 124.0, length: 0, count: 4 },\n    { id: \"2007\", category: \"Levels\", type_name: \"Level 0 - Ground\", volume: 0, area: 0, length: 0, count: 1 },\n    { id: \"2008\", category: \"Annotations\", type_name: \"Section Mark\", volume: 0, area: 0, length: 0, count: 5 }\n]}};\n"
+      },
+      "id": "4b9fa56e-d26e-4d87-a1af-94ca119aeb41",
+      "name": "Inject Mock IFC Object2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -7056,
+        4496
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.first().json.elements;\nreturn items.map(el => ({json: { ...el, length: el.length || 0, volume: el.volume || 0, area: el.area || 0 }}));"
+      },
+      "id": "d92448db-70c3-4d67-b4c1-8be63783369f",
+      "name": "Item Lists: Explode Array2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -6912,
+        4496
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const elements = $input.all().map(i => i.json);\nconst body = {\n  model: 'claude-sonnet-4-5',\n  max_tokens: 2048,\n  messages: [{\n    role: 'user',\n    content: 'You are a senior BIM/construction classification expert. Analyze these building elements and classify each one.\\n\\nElements:\\n' + JSON.stringify(elements, null, 2) + '\\n\\nFor EACH element, return a JSON object with:\\n- id: the element id\\n- category: original category\\n- type_name: original type name\\n- volume, area, length, count: original values\\n- is_physical: true if constructible (NOT levels, grids, annotations, reference planes, section marks)\\n- search_description: a plain-English description optimized for searching a construction pricing database (be specific about materials, dimensions, grades)\\n- classification_reasoning: brief explanation\\n\\nRespond with ONLY a valid JSON array.'\n  }]\n};\nreturn [{json: { claude_body: JSON.stringify(body) }}];"
+      },
+      "id": "4e8132f9-6caa-4e58-9187-b343c4cfa546",
+      "name": "Build AI Classification Request1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -6768,
+        4400
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "json"
+        },
+        "bodyParametersJson": "={{ $json.claude_body }}",
+        "headerParametersJson": "=\n{\n  \"anthropic-version\": \"2023-06-01\",\n  \"content-type\": \"application/json\"\n}"
+      },
+      "id": "266c005b-8ff1-4c90-b918-c0d5f0b039cf",
+      "name": "Claude: AI Classify Elements1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        -6576,
+        4400
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "CvLX4MmPgme8PQ0s",
+          "name": "Header Auth account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst rawText = response.content[0].text;\nlet classified;\ntry {\n  classified = JSON.parse(rawText);\n} catch(e) {\n  const match = rawText.match(/\\[[\\s\\S]*\\]/);\n  classified = match ? JSON.parse(match[0]) : [];\n}\nconst physical = classified.filter(el => el.is_physical === true);\nreturn physical.map(el => ({json: el}));"
+      },
+      "id": "2525184a-8da3-47af-ad3f-1e8ce76fa163",
+      "name": "AI: Filter Physical Only1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -6368,
+        4400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map(i => i.json);\nconst inputs = items.map(el => ({text: el.search_description || (el.category + ' ' + el.type_name)}));\nreturn [{json: {\n  elements: items,\n  embed_body: JSON.stringify({\n    model: 'multilingual-e5-large',\n    inputs: inputs,\n    parameters: { input_type: 'query' }\n  })\n}}];"
+      },
+      "id": "191c12e5-9afa-43a5-adc2-c977e3223301",
+      "name": "Prepare Batch Embed1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -5600,
+        4544
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nd.vector_db = 'v8-construction-pricing';\nd.currency = 'USD';\nd.pinecone_index_url = 'https://v8pricing-9gnfvwi.svc.aped-4627-b74a.pinecone.io/query';\nreturn [{json: d}];"
+      },
+      "id": "44f2f68e-3b72-413a-a668-5a18eacadb2b",
+      "name": "Query Config (Germany Standard)2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -5600,
+        4368
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "POST",
+        "url": "https://api.pinecone.io/embed",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "json"
+        },
+        "bodyParametersJson": "={{ $json.embed_body }}",
+        "headerParametersJson": "=\n{\n  \"Content-Type\": \"application/json\",\n  \"X-Pinecone-Api-Version\": \"2024-10\"\n}"
+      },
+      "id": "c8e705ef-122e-4f02-bedc-b585634f25c6",
+      "name": "Pinecone: Batch Embed1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        -5408,
+        4448
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ixqtTGMdltFyy7BL",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const embedResponse = $input.first().json;\nconst vectors = embedResponse.data;\nconst elements = $('Prepare Batch Embed1').first().json.elements;\n\nreturn elements.map((el, i) => ({\n  json: {\n    ...el,\n    search_body: JSON.stringify({\n      vector: vectors[i].values,\n      topK: 3,\n      includeMetadata: true\n    })\n  }\n}));"
+      },
+      "id": "7a958a36-4dd2-42cd-b6ce-c1ada0f2fb90",
+      "name": "Build Per-Element Queries1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -5408,
+        4608
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "POST",
+        "url": "={{ $('Query Config (Germany Standard)2').item.json.pinecone_index_url }}",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "json"
+        },
+        "bodyParametersJson": "={{ $json.search_body }}",
+        "headerParametersJson": "=\n{\n  \"Content-Type\": \"application/json\",\n  \"X-Pinecone-Api-Version\": \"2024-10\"\n}"
+      },
+      "id": "0485d515-bd02-4587-8589-e1fd9cb46021",
+      "name": "Pinecone: Price Each Element1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        -5200,
+        4448
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ixqtTGMdltFyy7BL",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const searchResults = $input.all().map(i => i.json);\nconst elements = $('Build Per-Element Queries1').all().map(i => i.json);\n\nreturn elements.map((el, idx) => {\n  const matches = searchResults[idx].matches || [];\n  const top = matches[0]?.metadata || {};\n  const allMatches = matches.map(m =>\n    m.metadata.name + ': ' + m.metadata.currency + ' ' + m.metadata.price + '/' + m.metadata.unit + ' (score: ' + m.score.toFixed(3) + ')'\n  ).join('; ');\n\n  return {json: {\n    id: el.id, category: el.category, type_name: el.type_name,\n    project_qty: el.project_qty, unit: el.unit,\n    search_description: el.search_description,\n    top_match_name: top.name || 'No match',\n    top_match_price: top.price || 0,\n    top_match_unit: top.unit || '',\n    match_score: matches[0]?.score || 0,\n    all_matches: allMatches\n  }};\n});"
+      },
+      "id": "1d368d52-f962-4249-8021-824966bf2bf7",
+      "name": "Merge Pricing with Elements1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -5200,
+        4608
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map(i => i.json);\nconst body = {\n  model: 'claude-sonnet-4-5',\n  max_tokens: 4096,\n  messages: [{\n    role: 'user',\n    content: 'You are a senior construction cost estimator. Generate a professional 5D BIM cost estimate.\\n\\nPriced BIM elements:\\n' + JSON.stringify(items, null, 2) + '\\n\\nReturn a JSON object with:\\n{\\n  \"project_summary\": { \"project_name\": \"Snowdon Towers - Structural\", \"total_elements\": N, \"total_estimated_cost\": N, \"currency\": \"USD\", \"contingency_percent\": N, \"total_with_contingency\": N, \"confidence_level\": \"HIGH/MEDIUM/LOW\" },\\n  \"breakdown\": [{ \"item\": \"\", \"category\": \"\", \"quantity\": N, \"unit\": \"\", \"unit_price\": N, \"total_cost\": N, \"confidence\": \"HIGH/MEDIUM/LOW\", \"pricing_source\": \"\", \"match_score\": N, \"notes\": \"\" }],\\n  \"risk_flags\": [\"...\"],\\n  \"recommendations\": [\"...\"]\\n}\\n\\nRules: Use matched DB prices (do NOT invent). score<0.8=LOW, 0.8-0.9=MEDIUM, >0.9=HIGH. Flag unit mismatches. JSON only, no markdown.'\n  }]\n};\nreturn [{json: { claude_body: JSON.stringify(body), requires_human_qa: items.some(i => i.match_score < 0.8) }}];"
+      },
+      "id": "f4663446-843f-430e-9ab8-8df12057bdd0",
+      "name": "Build Cost Report Request1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -4992,
+        4448
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "requestMethod": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "json"
+        },
+        "bodyParametersJson": "={{ $json.claude_body }}",
+        "headerParametersJson": "=\n{\n  \"anthropic-version\": \"2023-06-01\",\n  \"content-type\": \"application/json\"\n}"
+      },
+      "id": "a8eb4478-872a-4d1a-ac47-78fd768941f3",
+      "name": "Claude 4.5: Cost Report1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        -4800,
+        4448
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "CvLX4MmPgme8PQ0s",
+          "name": "Header Auth account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst rawText = response.content[0].text;\nlet report;\ntry { report = JSON.parse(rawText); } catch(e) {\n  const match = rawText.match(/\\{[\\s\\S]*\\}/);\n  report = match ? JSON.parse(match[0]) : { error: 'Parse failed', rawText };\n}\nreport.requires_human_qa = $('Build Cost Report Request1').first().json.requires_human_qa;\nreturn [{json: report}];"
+      },
+      "id": "30d66aaa-36ad-485b-8cbb-d18e9bc053a1",
+      "name": "Parse Claude Cost Report1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -4800,
+        4608
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.first().json.breakdown || [];\nreturn items.map(el => ({json: { ...el, requires_human_qa: $input.first().json.requires_human_qa }}));"
+      },
+      "id": "eae3a790-c7f0-4e02-8374-2f20282bb029",
+      "name": "Item Lists: Explode Pricing2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -4592,
+        4496
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const all = $input.all().map(i => i.json);\nconst hasQA = all.some(i => i.requires_human_qa);\nreturn [{json: {items: all, count: all.length, requires_human_qa: hasQA}}];"
+      },
+      "id": "3a8bf8c7-d471-4160-917e-8ccde48501c2",
+      "name": "Aggregate Pricing Logs2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -4464,
+        4352
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "leftValue": "={{ $json.requires_human_qa }}",
+              "rightValue": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c897ba4a-b985-4550-8c78-db55f30d791f",
+      "name": "If Setup Requires QA2",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -4288,
+        4576
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://jira.com",
+        "options": {}
+      },
+      "id": "c80be3cd-8c7b-4279-91cd-f2a59b9b81b3",
+      "name": "Jira: Escalate Low Vector Match2",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        -4112,
+        4400
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://slack.com",
+        "options": {}
+      },
+      "id": "c7c0cbee-9fca-436d-a967-8e082136c0e8",
+      "name": "Slack: Ping QA Team2",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        -4112,
+        4544
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "38338688-e8b2-4ca7-ad4f-a74c32223a63",
+      "name": "Merge QA Flow2",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2.1,
+      "position": [
+        -3920,
+        4608
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://procore.com",
+        "options": {}
+      },
+      "id": "ac09180e-42b1-40e7-b975-742db7f31f0f",
+      "name": "Procore: Update Approved Budget2",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        -3712,
+        4448
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://bigquery.com",
+        "options": {}
+      },
+      "id": "19661631-1a81-4acd-8137-97c844529a1a",
+      "name": "BigQuery: Corporate Data Warehouse2",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        -3712,
+        4608
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://sheets.com",
+        "options": {}
+      },
+      "id": "31845c2a-5c07-4183-8acb-d27bf43afb7e",
+      "name": "Tableau Data Extract (GSheets)2",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [
+        -3712,
+        4752
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "6e0e2699-caf2-4dc7-9af0-1cffc7c0e916",
+      "name": "Pipeline Complete2",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -3712,
+        4896
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "cc2b1a4f-5638-43f1-817c-17e8877dd897",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -7072,
+        4240
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1VAT03vvIUjId98zhsQ4nJYUoDy7WJJecjsU5F5xXSyI",
+          "mode": "list",
+          "cachedResultName": "Cost Report",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1VAT03vvIUjId98zhsQ4nJYUoDy7WJJecjsU5F5xXSyI/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1VAT03vvIUjId98zhsQ4nJYUoDy7WJJecjsU5F5xXSyI/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "items": "={{ $json.items[0].item }}",
+            "category": "={{ $json.items[0].category }}",
+            "quantity": "={{ $json.items[0].quantity }}",
+            "unit": "={{ $json.items[0].unit }}",
+            "unit_price": "={{ $json.items[0].unit_price }}",
+            "total_cost": "={{ $json.items[0].total_cost }}",
+            "confidence": "={{ $json.items[0].confidence }}",
+            "pricing_source": "={{ $json.items[0].pricing_source }}",
+            "match_score": "={{ $json.items[0].match_score }}",
+            "notes": "={{ $json.items[0].notes }}",
+            "requires_human_qa": "={{ $json.items[0].requires_human_qa }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "items",
+              "displayName": "items",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "quantity",
+              "displayName": "quantity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "unit",
+              "displayName": "unit",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "unit_price",
+              "displayName": "unit_price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "total_cost",
+              "displayName": "total_cost",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "confidence",
+              "displayName": "confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "pricing_source",
+              "displayName": "pricing_source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "match_score",
+              "displayName": "match_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "notes",
+              "displayName": "notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "requires_human_qa",
+              "displayName": "requires_human_qa",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "count",
+              "displayName": "count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "4e50b040-94b4-4ed1-b7c5-16e7f7f620d6",
+      "name": "Google Sheets: Cost Report",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -3856,
+        4272
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "MsX43NZU2u9DfFjy",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.first().json.items.map(el => ({json: el}));"
+      },
+      "id": "72a1ccae-8871-4fae-85fa-e8df139a74c3",
+      "name": "Explode for Export",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3584,
+        4272
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1FfT7K2GeM_3syHoWdNxAUq_gQ9WOgazFs2Ut5VYs1Zg",
+          "mode": "list",
+          "cachedResultName": "Cost Report",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1FfT7K2GeM_3syHoWdNxAUq_gQ9WOgazFs2Ut5VYs1Zg/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1FfT7K2GeM_3syHoWdNxAUq_gQ9WOgazFs2Ut5VYs1Zg/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "88eff52f-7dfe-4ae2-8cc3-d603d249bb10",
+      "name": "Google Sheets: Cost Report1",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -3424,
+        4592
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "6EhUJO1k3LBNHUob",
+          "name": "Google Sheets account 2"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "1. Parse BIM Input": {
+      "main": [
+        [
+          {
+            "node": "2. Build Classify Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Build Classify Request": {
+      "main": [
+        [
+          {
+            "node": "3. Claude: Classify Elements",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Claude: Classify Elements": {
+      "main": [
+        [
+          {
+            "node": "4. Parse & Filter Physical",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Parse & Filter Physical": {
+      "main": [
+        [
+          {
+            "node": "5. Prepare Batch Embed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5. Prepare Batch Embed": {
+      "main": [
+        [
+          {
+            "node": "6. Pinecone: Batch Embed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6. Pinecone: Batch Embed": {
+      "main": [
+        [
+          {
+            "node": "7. Build Per-Element Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7. Build Per-Element Queries": {
+      "main": [
+        [
+          {
+            "node": "8. Pinecone: Price Each Element",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "8. Pinecone: Price Each Element": {
+      "main": [
+        [
+          {
+            "node": "9. Merge Pricing with Elements",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "9. Merge Pricing with Elements": {
+      "main": [
+        [
+          {
+            "node": "10. Build Cost Report Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10. Build Cost Report Request": {
+      "main": [
+        [
+          {
+            "node": "11. Claude: Cost Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11. Claude: Cost Report": {
+      "main": [
+        [
+          {
+            "node": "12. Parse Final Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Smart Quantity Router": {
+      "main": [
+        [
+          {
+            "node": "Prepare Batch Embed1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revit Extension Webhook2": {
+      "main": [
+        [
+          {
+            "node": "Inject Mock IFC Object2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nightly BIM Sync2": {
+      "main": [
+        [
+          {
+            "node": "Inject Mock IFC Object2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Subcontractor IFC Email2": {
+      "main": [
+        [
+          {
+            "node": "Inject Mock IFC Object2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inject Mock IFC Object2": {
+      "main": [
+        [
+          {
+            "node": "Item Lists: Explode Array2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Item Lists: Explode Array2": {
+      "main": [
+        [
+          {
+            "node": "Build AI Classification Request1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build AI Classification Request1": {
+      "main": [
+        [
+          {
+            "node": "Claude: AI Classify Elements1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude: AI Classify Elements1": {
+      "main": [
+        [
+          {
+            "node": "AI: Filter Physical Only1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: Filter Physical Only1": {
+      "main": [
+        [
+          {
+            "node": "Smart Quantity Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Batch Embed1": {
+      "main": [
+        [
+          {
+            "node": "Query Config (Germany Standard)2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Config (Germany Standard)2": {
+      "main": [
+        [
+          {
+            "node": "Pinecone: Batch Embed1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pinecone: Batch Embed1": {
+      "main": [
+        [
+          {
+            "node": "Build Per-Element Queries1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Per-Element Queries1": {
+      "main": [
+        [
+          {
+            "node": "Pinecone: Price Each Element1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pinecone: Price Each Element1": {
+      "main": [
+        [
+          {
+            "node": "Merge Pricing with Elements1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Pricing with Elements1": {
+      "main": [
+        [
+          {
+            "node": "Build Cost Report Request1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Cost Report Request1": {
+      "main": [
+        [
+          {
+            "node": "Claude 4.5: Cost Report1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude 4.5: Cost Report1": {
+      "main": [
+        [
+          {
+            "node": "Parse Claude Cost Report1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Claude Cost Report1": {
+      "main": [
+        [
+          {
+            "node": "Item Lists: Explode Pricing2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Item Lists: Explode Pricing2": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Pricing Logs2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Pricing Logs2": {
+      "main": [
+        [
+          {
+            "node": "If Setup Requires QA2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Setup Requires QA2": {
+      "main": [
+        [
+          {
+            "node": "Jira: Escalate Low Vector Match2",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Slack: Ping QA Team2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge QA Flow2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Jira: Escalate Low Vector Match2": {
+      "main": [
+        [
+          {
+            "node": "Merge QA Flow2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: Ping QA Team2": {
+      "main": [
+        [
+          {
+            "node": "Merge QA Flow2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge QA Flow2": {
+      "main": [
+        [
+          {
+            "node": "Procore: Update Approved Budget2",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "BigQuery: Corporate Data Warehouse2",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Tableau Data Extract (GSheets)2",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Pipeline Complete2",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Explode for Export",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Inject Mock IFC Object2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explode for Export": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets: Cost Report1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "b3230700-b9da-450d-9cde-d893c718df1e",
+  "meta": {
+    "instanceId": "ef059cbf4d876fb2b940ad8a5e007b0ccf6c6af2a116d2a101091fc28a8f79a3"
+  },
+  "id": "WF7OmihqqhRN1Bpy",
+  "tags": [
+    {
+      "updatedAt": "2026-03-19T01:21:01.320Z",
+      "createdAt": "2026-03-19T01:21:01.320Z",
+      "id": "0NlRlsa3npEtz8zc",
+      "name": "5D BIM"
+    },
+    {
+      "updatedAt": "2026-03-19T01:21:01.434Z",
+      "createdAt": "2026-03-19T01:21:01.434Z",
+      "id": "HXalzRvW6ZGa0w6D",
+      "name": "Enterprise"
+    },
+    {
+      "updatedAt": "2026-03-19T01:21:01.388Z",
+      "createdAt": "2026-03-19T01:21:01.388Z",
+      "id": "Jkz2WP7kkPnY2iPm",
+      "name": "Claude"
+    },
+    {
+      "updatedAt": "2026-03-19T01:21:01.365Z",
+      "createdAt": "2026-03-19T01:21:01.365Z",
+      "id": "ONK0pzAJe48Sb70J",
+      "name": "AI-Powered"
+    },
+    {
+      "updatedAt": "2026-03-19T01:21:01.343Z",
+      "createdAt": "2026-03-19T01:21:01.343Z",
+      "id": "nrHjjkcNS2suq3x4",
+      "name": "RAG"
+    },
+    {
+      "updatedAt": "2026-03-19T01:21:01.409Z",
+      "createdAt": "2026-03-19T01:21:01.409Z",
+      "id": "qa4t2nHvltIuqkXz",
+      "name": "Pinecone"
+    }
+  ]
+}
